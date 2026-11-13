@@ -1,0 +1,58 @@
+        const thumbnailBuffer = await sharp(originalBuffer)
+            .resize(1280, 720, {
+                fit: 'cover',
+                position: 'center'
+            })
+            .jpeg({
+                quality: 90
+            })
+            .toBuffer()
+
+        const { imageMessage } =
+            await prepareWAMessageMedia(
+                {
+                    image: thumbnailBuffer
+                },
+                {
+                    upload: conn.waUploadToServer,
+                    mediaTypeOverride: 'thumbnail-link'
+                }
+            )
+
+        if (imageMessage) {
+            imageMessage.width = 1280
+            imageMessage.height = 720
+        }
+
+        return {
+            'canonical-url': (url),
+            'matched-text': (URL),
+            title: (titulo),
+            description: (cuerpo),
+            previewType: 0,
+            jpegThumbnail: thumbnailBuffer,
+            highQualityThumbnail: imageMessage || undefined,
+            linkPreviewMetadata: {
+                linkMediaDuration: 0,
+                socialMediaPostType: 4
+            }
+        }
+    } catch (error) {
+        console.error(
+            'Error al generar la vista previa:',
+            error
+        )
+
+        return {
+            'canonical-url': (url),
+            'matched-text': (URL),
+            title: (titulo),
+            description: (cuerpo),
+            previewType: 0,
+            linkPreviewMetadata: {
+                linkMediaDuration: 0,
+                socialMediaPostType: 4
+            }
+        }
+    }
+}
