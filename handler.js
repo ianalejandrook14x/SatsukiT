@@ -1,3 +1,4 @@
+
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -128,6 +129,47 @@ function getPrefix(text) {
     return ''
 }
 
+// NUEVO: BUSCAR PLUGINS NO PREFIX
+function findNoPrefixPlugin(text) {
+    const cleanText = String(text || '').trim()
+    if (!cleanText) return null
+
+    const parts = cleanText.split(/\s+/)
+
+    const rawCommand = parts.shift() || ''
+    const command = rawCommand
+        .replace(/^[^a-zA-Z0-9]+/, '')
+        .toLowerCase()
+
+    if (!command) return null
+
+    for (const [, plugin] of Object.entries(global.plugins)) {
+        if (!plugin || plugin.disabled || !plugin.noPrefix || !plugin.command) {
+            continue
+        }
+
+        const commands = Array.isArray(plugin.command)
+            ? plugin.command
+            : [plugin.command]
+
+        const found = commands.some(cmd =>
+            String(cmd).toLowerCase() === command
+        )
+
+        if (!found) continue
+
+        return {
+            plugin,
+            command,
+            args: parts,
+            text: parts.join(' '),
+            usedPrefix: ''
+        }
+    }
+
+    return null
+}
+
 export default async function handler(conn, message) {
     try {
         const m = normalizeMessage(conn, message)
@@ -142,11 +184,10 @@ export default async function handler(conn, message) {
             isSubBot: m.isSubBot
         }
 
-        // 1. EJECUCIÓN DE EVENTOS PREVENTIVOS (before, all, detector AntiLink, etc.)
+        // 1. EJECUCIÓN DE EVENTOS PREVENTIVOS
         for (const [, plugin] of Object.entries(global.plugins)) {
             if (!plugin || plugin.disabled) continue
 
-            // Ejecutar la función before si existe en el plugin
             if (typeof plugin.before === 'function') {
                 try {
                     await plugin.before(m, used)
@@ -155,7 +196,6 @@ export default async function handler(conn, message) {
                 }
             }
 
-            // Ejecutar la función all si existe en el plugin
             if (typeof plugin.all === 'function') {
                 try {
                     await plugin.all(m, used)
@@ -165,12 +205,37 @@ export default async function handler(conn, message) {
             }
         }
 
-        // Si no hay texto en el mensaje, finalizamos después de evaluar eventos
         if (!m.text) return
 
         const text = m.text.trim()
         if (!text) return
 
+        // 2. EJECUCIÓN DE COMANDOS NO PREFIX
+        const noPrefixPlugin = findNoPrefixPlugin(text)
+
+        if (noPrefixPlugin) {
+            used.args = noPrefixPlugin.args
+            used.text = noPrefixPlugin.text
+            used.command = noPrefixPlugin.command
+            used.usedPrefix = noPrefixPlugin.usedPrefix
+            used.prefix = ''
+
+            if (noPrefixPlugin.plugin.onlyMainBot && m.isSubBot) {
+                return
+            }
+
+            if (noPrefixPlugin.plugin.onlySubBot && m.isMainBot) {
+                return
+            }
+
+            if (typeof noPrefixPlugin.plugin.run === 'function') {
+                await noPrefixPlugin.plugin.run(m, used)
+            }
+
+            return
+        }
+
+        // 3. DETECCIÓN DEL PREFIJO HABITUAL
         const prefix = getPrefix(text)
         let body = text
         let usedPrefix = ''
@@ -179,7 +244,6 @@ export default async function handler(conn, message) {
             usedPrefix = prefix
             body = text.slice(prefix.length).trim()
         } else {
-            // Si el mensaje no lleva prefijo, no es un comando explícito
             return
         }
 
@@ -196,7 +260,7 @@ export default async function handler(conn, message) {
         used.usedPrefix = usedPrefix
         used.prefix = prefix
 
-        // 2. EJECUCIÓN DE COMANDOS REGULARES
+        // 4. EJECUCIÓN DE COMANDOS REGULARES
         for (const [, plugin] of Object.entries(global.plugins)) {
             if (!plugin || plugin.disabled || !plugin.command) continue
 
