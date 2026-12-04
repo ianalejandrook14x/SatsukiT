@@ -1,8 +1,12 @@
-
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import config from './config.js'
+
+import {
+    getBotConfig,
+    isMainBotOwner
+} from './lib/botconfig.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -12,18 +16,22 @@ global.plugins = global.plugins || {}
 
 function getAllFiles(directory) {
     let files = []
+
     if (!fs.existsSync(directory)) return files
 
     const items = fs.readdirSync(directory)
+
     for (const item of items) {
         const fullPath = path.join(directory, item)
         const stat = fs.statSync(fullPath)
+
         if (stat.isDirectory()) {
             files.push(...getAllFiles(fullPath))
         } else {
             files.push(fullPath)
         }
     }
+
     return files
 }
 
@@ -56,6 +64,7 @@ export async function loadPlugins() {
 
 function getMessageText(m) {
     const message = m.message
+
     if (!message) return ''
 
     if (message.conversation) return message.conversation
@@ -68,7 +77,10 @@ function getMessageText(m) {
 
     if (message.interactiveResponseMessage) {
         try {
-            const params = JSON.parse(message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson || '{}')
+            const params = JSON.parse(
+                message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson || '{}'
+            )
+
             return params.id || params.selectedId || ''
         } catch {
             return ''
@@ -80,6 +92,7 @@ function getMessageText(m) {
 
 function getQuotedMessage(m) {
     const contextInfo = m.message?.extendedTextMessage?.contextInfo
+
     if (!contextInfo?.quotedMessage) return null
 
     return {
@@ -98,24 +111,42 @@ function normalizeMessage(conn, message) {
 
     m.id = m.key?.id
     m.chat = m.key?.remoteJid
-    m.sender = m.key?.participant || m.key?.remoteJid
+
+    m.sender =
+        m.key?.participant ||
+        m.key?.participantAlt ||
+        m.participantAlt ||
+        m.key?.remoteJid
+
     m.fromMe = Boolean(m.key?.fromMe)
     m.text = getMessageText(m)
     m.quoted = getQuotedMessage(m)
     m.isGroup = Boolean(m.chat?.endsWith('@g.us'))
+
     m.isMainBot = Boolean(conn.isMainBot)
     m.isSubBot = !m.isMainBot
 
     m.reply = async (text, options = {}) => {
-        return conn.sendMessage(m.chat, { text: String(text), ...options }, { quoted: m })
+        return conn.sendMessage(
+            m.chat,
+            { text: String(text), ...options },
+            { quoted: m }
+        )
     }
 
     m.send = async (content, options = {}) => {
-        return conn.sendMessage(m.chat, content, { quoted: m, ...options })
+        return conn.sendMessage(
+            m.chat,
+            content,
+            { quoted: m, ...options }
+        )
     }
 
     m.react = async (emoji) => {
-        return conn.sendMessage(m.chat, { react: { text: emoji, key: m.key } })
+        return conn.sendMessage(
+            m.chat,
+            { react: { text: emoji, key: m.key } }
+        )
     }
 
     return m
@@ -123,20 +154,22 @@ function normalizeMessage(conn, message) {
 
 function getPrefix(text) {
     const prefixes = config.prefixes || ['#']
+
     for (const prefix of prefixes) {
         if (text.startsWith(prefix)) return prefix
     }
+
     return ''
 }
 
-// NUEVO: BUSCAR PLUGINS NO PREFIX
 function findNoPrefixPlugin(text) {
     const cleanText = String(text || '').trim()
+
     if (!cleanText) return null
 
     const parts = cleanText.split(/\s+/)
-
     const rawCommand = parts.shift() || ''
+
     const command = rawCommand
         .replace(/^[^a-zA-Z0-9]+/, '')
         .toLowerCase()
@@ -173,18 +206,43 @@ function findNoPrefixPlugin(text) {
 export default async function handler(conn, message) {
     try {
         const m = normalizeMessage(conn, message)
+
         if (!m.chat) return
+
+        // CONFIGURACIÓN GLOBAL DEL BOT PRINCIPAL
+        const botConfig = m.isMainBot
+            ? getBotConfig()
+            : null
+
+        m.botConfig = botConfig
+
+        // MODO PRIVADO: solamente afecta al bot principal
+        // Los Jadibots mantienen su propia configuración
+        if (
+            m.isMainBot &&
+            botConfig?.self === 'on' &&
+            !isMainBotOwner([
+                m.sender,
+                m.key?.participant,
+                m.key?.participantAlt,
+                m.participantAlt,
+                m.key?.remoteJid
+            ])
+        ) {
+            return
+        }
 
         const used = {
             conn,
             sock: conn,
             m,
             message,
+            botConfig,
             isMainBot: m.isMainBot,
             isSubBot: m.isSubBot
         }
 
-        // 1. EJECUCIÓN DE EVENTOS PREVENTIVOS
+        // 1. EVENTOS BEFORE Y ALL
         for (const [, plugin] of Object.entries(global.plugins)) {
             if (!plugin || plugin.disabled) continue
 
@@ -208,9 +266,10 @@ export default async function handler(conn, message) {
         if (!m.text) return
 
         const text = m.text.trim()
+
         if (!text) return
 
-        // 2. EJECUCIÓN DE COMANDOS NO PREFIX
+        // 2. COMANDOS SIN PREFIJO
         const noPrefixPlugin = findNoPrefixPlugin(text)
 
         if (noPrefixPlugin) {
@@ -235,8 +294,9 @@ export default async function handler(conn, message) {
             return
         }
 
-        // 3. DETECCIÓN DEL PREFIJO HABITUAL
+        // 3. DETECCIÓN DEL PREFIJO
         const prefix = getPrefix(text)
+
         let body = text
         let usedPrefix = ''
 
@@ -260,21 +320,30 @@ export default async function handler(conn, message) {
         used.usedPrefix = usedPrefix
         used.prefix = prefix
 
-        // 4. EJECUCIÓN DE COMANDOS REGULARES
+        // 4. COMANDOS CON PREFIJO
         for (const [, plugin] of Object.entries(global.plugins)) {
             if (!plugin || plugin.disabled || !plugin.command) continue
 
-            const commands = Array.isArray(plugin.command) ? plugin.command : [plugin.command]
-            const found = commands.some(cmd => String(cmd).toLowerCase() === command)
+            const commands = Array.isArray(plugin.command)
+                ? plugin.command
+                : [plugin.command]
+
+            const found = commands.some(cmd =>
+                String(cmd).toLowerCase() === command
+            )
 
             if (!found) continue
 
             if (plugin.onlyMainBot && m.isSubBot) {
-                return m.reply('Este comando solo puede ejecutarse en el bot principal.')
+                return m.reply(
+                    'Este comando solo puede ejecutarse en el bot principal.'
+                )
             }
 
             if (plugin.onlySubBot && m.isMainBot) {
-                return m.reply('Este comando solo puede ejecutarse en un Jadibot.')
+                return m.reply(
+                    'Este comando solo puede ejecutarse en un Jadibot.'
+                )
             }
 
             if (typeof plugin.run === 'function') {
