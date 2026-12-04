@@ -1,163 +1,220 @@
-const TIKTOK_API = 'https://api.delirius.online/download/tiktok'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 
-const nose = { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13; SM-A536E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36', 'Referer': 'https://www.tiktok.com/' }
+const exec = promisify(execFile)
+const YTDLP = '/root/.local/bin/yt-dlp'
+
+async function runYtDlp(args) {
+    try {
+        const { stdout } = await exec(YTDLP, args, {
+            maxBuffer: 30 * 1024 * 1024,
+            timeout: 300000,
+            windowsHide: true
+        })
+
+        return stdout
+    } catch (error) {
+        const detail = error.stderr?.toString().trim()
+        throw new Error(
+            detail || error.message || 'Error ejecutando yt-dlp'
+        )
+    }
+}
+
+function formatNumber(value) {
+    if (value === undefined || value === null) return 'Desconocido'
+    return Number(value).toLocaleString('es-ES')
+}
+
+function formatDuration(seconds) {
+    if (!seconds) return 'Desconocida'
+
+    const h = Math.floor(seconds / 3600)
+    const m = Math.floor((seconds % 3600) / 60)
+    const s = Math.floor(seconds % 60)
+
+    return h > 0
+        ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+        : `${m}:${String(s).padStart(2, '0')}`
+}
 
 export default {
-    command: [ 'tiktok', 'tt', 'Tiktok', 'tik' ],
+    command: ['tiktok', 'tt', 'Tiktok', 'tik'],
+    noPrefix: true,
+
     async run(m, { conn, args }) {
         if (!args || args.length === 0) {
-            return m.reply('*Downloader | Tiktok*\n\n*Uso:*\n*#tiktok https://vt.tiktok.com/xxxxx*\n*#tiktok https://vt.tiktok.com/xxxxx --hd* | Calidad HD')
+            return m.reply(
+                '*Downloader | Tiktok*\n\n' +
+                '*Uso:*\n' +
+                '*#tiktok https://vt.tiktok.com/xxxxx*\n' +
+                '*#tiktok https://vt.tiktok.com/xxxxx --hd* | Calidad HD'
+            )
         }
 
         const hd = args.some(a => a.toLowerCase() === '--hd')
+
         const url = args
-            .filter(arg => !['--hd'].includes(arg.toLowerCase()))
+            .filter(a => a.toLowerCase() !== '--hd')
             .join(' ')
             .trim()
 
         if (!url) {
-            return m.reply('*Uso correcto:*\n\n> *#tiktok https://vt.tiktok.com/xxxxx --hd*')
+            return m.reply(
+                '*Uso correcto:*\n\n' +
+                '> *#tiktok https://vt.tiktok.com/xxxxx --hd*'
+            )
         }
 
-        if (
-            !url.includes('tiktok.com') &&
-            !url.includes('vm.tiktok.com') &&
-            !url.includes('vt.tiktok.com') &&
-            !url.includes('www.tiktok.com')
-        ) {
-            return m.reply('Ingresa un enlace de TikTok')
+        let parsed
+
+        try {
+            parsed = new URL(url)
+        } catch {
+            return m.reply('Ingresa un enlace válido de TikTok.')
         }
+
+        const hostname = parsed.hostname.toLowerCase()
+
+        if (
+            hostname !== 'tiktok.com' &&
+            !hostname.endsWith('.tiktok.com')
+        ) {
+            return m.reply('Ingresa un enlace válido de TikTok.')
+        }
+
+        let tempDir
 
         try {
             if (typeof m.react === 'function') {
                 await m.react('🕗')
             }
 
-            const apiURL = `${TIKTOK_API}?url=${encodeURIComponent(url)}`
-            const response = await fetch(apiURL)
+            tempDir = await fs.mkdtemp(
+                path.join(os.tmpdir(), 'satsuki-tiktok-')
+            )
 
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status} ${response.statusText}`)
+            // Obtener metadatos
+            const metadataOutput = await runYtDlp([
+                '--ignore-config',
+                '--no-warnings',
+                '--no-playlist',
+                '--skip-download',
+                '--dump-single-json',
+                url
+            ])
+
+            const data = JSON.parse(metadataOutput)
+
+            if (!data || !data.id) {
+                throw new Error('No se pudo obtener información del video.')
             }
 
-            const json = await response.json()
+            const format = hd
+                ? 'bv*+ba/b'
+                : 'b/bv*+ba'
 
-            if (!json || json.status !== true) {
-                throw new Error('La API no devolvió resultado.')
+            await runYtDlp([
+                '--ignore-config',
+                '--no-warnings',
+                '--no-playlist',
+                '-f', format,
+                '-S', 'res,fps,vcodec,acodec',
+                '--merge-output-format', 'mp4',
+                '--remux-video', 'mp4',
+                '-o', path.join(tempDir, '%(id)s.%(ext)s'),
+                url
+            ])
+
+            const files = await fs.readdir(tempDir)
+
+            const videoFile = files.find(file =>
+                file.toLowerCase().endsWith('.mp4')
+            )
+
+            if (!videoFile) {
+                throw new Error('No se pudo generar el archivo MP4.')
             }
 
-            const data = json.data
+            const videoPath = path.join(tempDir, videoFile)
+            const stats = await fs.stat(videoPath)
 
-            if (!data) {
-                throw new Error('La API no tiene respuesta del contenido.')
+            if (!stats.size) {
+                throw new Error('El video descargado está vacío.')
             }
 
-            const media = data.meta?.media || []
-
-            if (!Array.isArray(media) || media.length === 0) {
-                throw new Error('La API no devolvió ningún archivo')
-            }
-
-            const id = data.id || 'Desconocido'
-            const region = data.region || 'Desconocida'
+            // Información
             const title = data.title || 'Sin título'
-            const authorUsername = data.author?.username || 'Desconocido'
-            const authorNickname = data.author?.nickname || 'Desconocido'
-            const duration = data.duration !== undefined ? `${data.duration}s` : 'Desconocida'
-            const repro = data.repro || '0'
-            const like = data.like || '0'
-            const share = data.share || '0'
-            const comment = data.comment || '0'
-            const download = data.download || '0'
-            const published = data.published || 'Desconocida'
-            const musicTitle = data.music?.title || 'Sin información'
-            const musicAuthor = data.music?.author || 'Desconocido'
+            const author = data.uploader || data.channel || 'Desconocido'
+            const username = data.uploader_id || data.channel_id || 'Desconocido'
+            const id = data.id || 'Desconocido'
+            const duration = formatDuration(data.duration)
+            const views = formatNumber(data.view_count)
+            const likes = formatNumber(data.like_count)
+            const comments = formatNumber(data.comment_count)
+            const shares = formatNumber(data.repost_count)
+            const music = data.track || 'Sin información'
+            const musicAuthor = data.artist || 'Desconocido'
+            const size = (stats.size / (1024 * 1024)).toFixed(2)
 
-            const videoDataRef = media.find(item => item?.type === 'video')
-            const sizeOrg = videoDataRef?.size_org
-            const sizeHd = videoDataRef?.size_hd
-            const sizeWm = videoDataRef?.size_wm
-
-            let sizeInfo = ''
-            if (videoDataRef) {
-            sizeInfo = hd && sizeHd ? `✦ ━━ ᴘᴇꜱᴏ: ${sizeHd} (HD)\n` : sizeOrg ? `✦ ━━ ᴘᴇꜱᴏ: ${sizeOrg}\n` : ''
-            }
-
-const caption = ` ✦ ━━━━━━━━━ ᴛɪᴋᴛᴏᴋ ━━━━━━━━━ ✦
+            const caption = ` ✦ ━━━━━━━━━ ᴛɪᴋᴛᴏᴋ ━━━━━━━━━ ✦
 
 ✦ ━━ ᴛɪᴛᴜʟᴏ: ${title}
-✦ ━━ ᴄʀᴇᴀᴅᴏʀ: ${authorNickname} / ${authorUsername}
+✦ ━━ ᴄʀᴇᴀᴅᴏʀ: ${author}
+✦ ━━ ᴜꜱᴇʀɴᴀᴍᴇ: ${username}
 ✦ ━━ ɪᴅ: ${id}
-✦ ━━ ʀᴇɢɪóɴ: ${region}
 ✦ ━━ ᴅᴜʀᴀᴄɪóɴ: ${duration}
-${sizeInfo}✦ ━━ ᴠɪꜱᴛᴀꜱ: ${repro}
-✦ ━━ ʟɪᴋᴇꜱ: ${like}
-✦ ━━ ᴄᴏᴍᴘᴀʀᴛɪᴅᴏꜱ: ${share}
-✦ ━━ ᴄᴏᴍᴇɴᴛᴀʀɪᴏꜱ: ${comment}
-✦ ━━ ᴅᴇꜱᴄᴀʀɢᴀꜱ: ${download}
-✦ ━━ ᴘᴜʙʟɪᴄᴀᴅᴏ: ${published}
+✦ ━━ ᴘᴇꜱᴏ: ${size} MB
+✦ ━━ ᴄᴀʟɪᴅᴀᴅ: ${hd ? 'HD' : 'Normal'}
+✦ ━━ ᴠɪꜱᴛᴀꜱ: ${views}
+✦ ━━ ʟɪᴋᴇꜱ: ${likes}
+✦ ━━ ᴄᴏᴍᴇɴᴛᴀʀɪᴏꜱ: ${comments}
+✦ ━━ ᴄᴏᴍᴘᴀʀᴛɪᴅᴏꜱ: ${shares}
 
 ✦ ━━━━━━━━━ ᴀᴜᴅɪᴏ ━━━━━━━━━ ✦
 
-✦ ━━ ᴍᴜꜱɪᴄᴀ: ${musicTitle}
+✦ ━━ ᴍᴜꜱɪᴄᴀ: ${music}
 ✦ ━━ ᴀᴜᴛᴏʀ: ${musicAuthor}`
 
-            const photos = media.filter(item => item?.type === 'photo' || item?.type === 'image')
+            const videoBuffer = await fs.readFile(videoPath)
 
-            if (photos.length > 0) {
-                for (let i = 0; i < photos.length; i++) {
-                    const photo = photos[i]?.url || photos[i]?.org || photos[i]?.hd
-                    if (!photo) continue
-                    await conn.sendMessage(m.chat, { image: { url: photo }, caption: i === 0 ? caption : '' }, { quoted: m })
-                }
+            await conn.sendMessage(
+                m.chat,
+                {
+                    video: videoBuffer,
+                    mimetype: 'video/mp4',
+                    fileName: hd ? 'tiktok-hd.mp4' : 'tiktok.mp4',
+                    caption,
+                    ptv: false
+                },
+                { quoted: m }
+            )
 
-                if (typeof m.react === 'function') {
-                    await m.react('✅')
-                }
-
-                return
-            }
-
-            const videoData = videoDataRef
-            if (!videoData) {
-                throw new Error('No se encontró el video en la respuesta de la API')
-            }
-
-            let video
-            let fileName = 'tiktok.mp4'
-
-            if (hd) {
-                if (!videoData.hd) {
-                    await m.reply('La api no tiene hd :b')
-                }
-                video = videoData.hd || videoData.org || videoData.wm
-                fileName = videoData.hd ? 'tiktok-hd.mp4' : 'tiktok.mp4'
-            }
-            else {
-                video = videoData.org || videoData.wm || videoData.hd
-            }
-
-            if (!video) {
-                throw new Error('La API no devolvió una URL válida del video')
-            }
-
-            const videoResponse = await fetch(video, { headers: nose })
-
-            if (!videoResponse.ok) {
-                throw new Error(`No se pudo descargar el video: ${videoResponse.status}`)
-            }
-
-            const videoBuffer = Buffer.from(await videoResponse.arrayBuffer())
-            await conn.sendMessage(m.chat, { video: videoBuffer, mimetype: 'video/mp4', fileName, caption, ptv: false }, { quoted: m })
             if (typeof m.react === 'function') {
                 await m.react('✅')
             }
+
         } catch (error) {
-            console.error('Pues error: ', error)
+            console.error('[SATSUKI TIKTOK]', error)
+
             if (typeof m.react === 'function') {
                 await m.react('❌')
             }
-            return m.reply(`*Ocurrio un error*\n\n${error?.message || 'Error desconocido'}`)
+
+            return m.reply(
+                `*Ocurrió un error al descargar TikTok*\n\n${error?.message || 'Error desconocido'}`
+            )
+
+        } finally {
+            if (tempDir) {
+                await fs.rm(tempDir, {
+                    recursive: true,
+                    force: true
+                }).catch(() => {})
+            }
         }
     }
-                }
+}
