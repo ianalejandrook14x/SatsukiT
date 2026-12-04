@@ -2,7 +2,7 @@ import {
     getBotConfig,
     saveBotConfig,
     isMainBotOwner
-} from '../lib/botconfig.js'
+} from '../../lib/botconfig.js'
 
 export default {
     command: ['self'],
