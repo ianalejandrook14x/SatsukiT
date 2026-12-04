@@ -4,9 +4,14 @@ import os from 'node:os';
 import https from 'node:https';
 import { execFileSync } from 'node:child_process';
 
-const INSTALL_DIR = path.join(os.homedir(), '.local', 'bin');
-const YT_DLP_PATH = path.join(INSTALL_DIR, 'yt-dlp');
-const DOWNLOAD_URL =
+const ROOT_DIR = process.cwd();
+
+const CANDIDATES = [
+  path.join(os.homedir(), '.local', 'bin', 'yt-dlp'),
+  path.join(ROOT_DIR, 'lib', 'yt-dlp')
+];
+
+const URL =
   'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
 
 function download(url, destination) {
@@ -19,7 +24,7 @@ function download(url, destination) {
         fs.unlinkSync(destination);
 
         if (!response.headers.location) {
-          return reject(new Error('Redirección sin destino'));
+          return reject(new Error('Redirect inválido'));
         }
 
         return resolve(download(response.headers.location, destination));
@@ -40,37 +45,59 @@ function download(url, destination) {
   });
 }
 
+function validBinary(file) {
+  try {
+    execFileSync(file, ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function install() {
   if (process.platform !== 'linux') {
-    console.log('[yt-dlp] Instalación configurada para Linux.');
+    console.log('[yt-dlp] Plataforma no compatible.');
     return;
   }
 
-  fs.mkdirSync(INSTALL_DIR, { recursive: true });
-
-  const tempPath = `${YT_DLP_PATH}.tmp`;
-
-  try {
-    console.log('[yt-dlp] Instalando versión reciente');
-
-    await download(DOWNLOAD_URL, tempPath);
-
-    fs.chmodSync(tempPath, 0o755);
-    fs.renameSync(tempPath, YT_DLP_PATH);
-
-    execFileSync(YT_DLP_PATH, ['--version'], {
-      stdio: 'ignore'
-    });
-
-    console.log(`[yt-dlp] Instalado correctamente: ${YT_DLP_PATH}`);
-  } catch (error) {
-    if (fs.existsSync(tempPath)) {
-      fs.unlinkSync(tempPath);
+  for (const candidate of CANDIDATES) {
+    if (validBinary(candidate)) {
+      console.log(`[yt-dlp] Ya disponible: ${candidate}`);
+      return;
     }
-
-    console.error('[yt-dlp] Error de instalación:', error.message);
-    process.exitCode = 1;
   }
+
+  for (const candidate of CANDIDATES) {
+    const directory = path.dirname(candidate);
+    const temp = `${candidate}.tmp`;
+
+    try {
+      fs.mkdirSync(directory, { recursive: true });
+
+      console.log(`[yt-dlp] Instalando en ${candidate}`);
+
+      await download(URL, temp);
+      fs.chmodSync(temp, 0o755);
+      fs.renameSync(temp, candidate);
+
+      if (!validBinary(candidate)) {
+        throw new Error('El ejecutable no pudo iniciarse');
+      }
+
+      console.log(`[yt-dlp] Instalación correcta: ${candidate}`);
+      return;
+
+    } catch (error) {
+      if (fs.existsSync(temp)) {
+        fs.unlinkSync(temp);
+      }
+
+      console.log(`[yt-dlp] No se pudo instalar en ${directory}`);
+    }
+  }
+
+  console.error('[yt-dlp] No se pudo instalar en ninguna ruta');
+  process.exitCode = 1;
 }
 
 install();
