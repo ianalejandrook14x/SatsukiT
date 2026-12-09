@@ -170,11 +170,9 @@ function findNoPrefixPlugin(text) {
     const parts = cleanText.split(/\s+/)
     const rawCommand = parts.shift() || ''
 
-    const command = rawCommand
-        .replace(/^[^a-zA-Z0-9]+/, '')
-        .toLowerCase()
+    if (!/^[a-zA-Z0-9]/.test(rawCommand)) return null
 
-    if (!command) return null
+    const command = rawCommand.toLowerCase()
 
     for (const [, plugin] of Object.entries(global.plugins)) {
         if (!plugin || plugin.disabled || !plugin.noPrefix || !plugin.command) {
@@ -209,15 +207,12 @@ export default async function handler(conn, message) {
 
         if (!m.chat) return
 
-        // CONFIGURACIÓN GLOBAL DEL BOT PRINCIPAL
         const botConfig = m.isMainBot
             ? getBotConfig()
             : null
 
         m.botConfig = botConfig
 
-        // MODO PRIVADO: solamente afecta al bot principal
-        // Los Jadibots mantienen su propia configuración
         if (
             m.isMainBot &&
             botConfig?.self === 'on' &&
@@ -242,7 +237,6 @@ export default async function handler(conn, message) {
             isSubBot: m.isSubBot
         }
 
-        // 1. EVENTOS BEFORE Y ALL
         for (const [, plugin] of Object.entries(global.plugins)) {
             if (!plugin || plugin.disabled) continue
 
@@ -269,7 +263,6 @@ export default async function handler(conn, message) {
 
         if (!text) return
 
-        // 2. COMANDOS SIN PREFIJO
         const noPrefixPlugin = findNoPrefixPlugin(text)
 
         if (noPrefixPlugin) {
@@ -294,7 +287,6 @@ export default async function handler(conn, message) {
             return
         }
 
-        // 3. DETECCIÓN DEL PREFIJO
         const prefix = getPrefix(text)
 
         let body = text
@@ -320,7 +312,6 @@ export default async function handler(conn, message) {
         used.usedPrefix = usedPrefix
         used.prefix = prefix
 
-        // 4. COMANDOS CON PREFIJO
         for (const [, plugin] of Object.entries(global.plugins)) {
             if (!plugin || plugin.disabled || !plugin.command) continue
 
