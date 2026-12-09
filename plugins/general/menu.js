@@ -1,27 +1,79 @@
 import fs from 'fs'
 import path from 'path'
+import { pathToFileURL } from 'url'
 import sharp from 'sharp'
 import { prepareWAMessageMedia } from '@itsliaaa/baileys'
+import { getBotConfig } from '../../lib/botconfig.js'
 
 function getCategoryIcon(category) {
     const icons = {
-        general: '',
-        downloader: ''
+        general: ''
     }
 
-    return icons[category.toLowerCase()] || '🎋'
+    return (
+        icons[String(category).toLowerCase()] ||
+        '〆'
+    )
+}
+
+function getAllPluginFiles(directory) {
+    let files = []
+
+    if (!fs.existsSync(directory)) {
+        return files
+    }
+
+    for (const item of fs.readdirSync(directory)) {
+        const fullPath = path.join(directory, item)
+        const stats = fs.statSync(fullPath)
+
+        if (stats.isDirectory()) {
+            files = files.concat(getAllPluginFiles(fullPath))
+        } else if (item.endsWith('.js')) {
+            files.push(fullPath)
+        }
+    }
+
+    return files
 }
 
 export default {
-    command: ['menu', 'menú', 'help', 'inicio', 'ayuda'],
+    command: [
+        'menu',
+        'menú',
+        'help',
+        'inicio',
+        'ayuda'
+    ],
 
-    async run(m, { conn, usedPrefix = '.' }) {
+    async run(m, { conn }) {
         const nombre = m.pushName || 'Usuario'
+        const botConfig = getBotConfig()
 
-        const previewTitle = 'sᥲtsυkι tᥲᥴhιbᥲᥒᥲ'
-        const previewBody = 'for tᥱwιᥲᥒιx'
+        const botName = botConfig?.name || 'SatsukiT'
+        const ownerName = botConfig?.ownerName || 'tᥱwιᥲᥒιx'
+        const mediaUrl = botConfig?.mediaUrl || 'https://files.catbox.moe/fhnqaa.jpg'
+
+        const botEmoji =
+            typeof botConfig?.emoji === 'string' && botConfig.emoji.trim()
+                ? botConfig.emoji.trim()
+                : '🍃'
+
+        const botPrefixes = Array.isArray(botConfig?.prefixes)
+            ? botConfig.prefixes.filter(
+                prefix => typeof prefix === 'string' && prefix.length > 0
+            )
+            : []
+
+        const botPrefix = botPrefixes[0] || ''
+
+        const prefixDisplay = botPrefixes.length > 0
+            ? botPrefixes.join(' | ')
+            : 'sιᥒ ρrᥱfιx'
+
+        const previewTitle = botName
+        const previewBody = `for ${ownerName}`
         const previewUrl = 'https://tewianix.org'
-        const previewImage = 'https://files.catbox.moe/7y3cph.jpeg'
 
         const excludedCommands = [
             'imagen',
@@ -43,95 +95,106 @@ export default {
             'wallpaper'
         ]
 
-        const pluginsDir = path.join(process.cwd(), 'plugins')
+        const pluginsDir = path.join(
+            process.cwd(),
+            'plugins'
+        )
+
         const categories = {}
+        const pluginFiles = getAllPluginFiles(pluginsDir)
 
-        try {
-            const folders = fs.readdirSync(pluginsDir)
+        for (const filePath of pluginFiles) {
+            try {
+                const relativePath = path.relative(
+                    pluginsDir,
+                    filePath
+                )
 
-            for (const folder of folders) {
-                const folderPath = path.join(pluginsDir, folder)
+                const folder = relativePath.includes(path.sep)
+                    ? relativePath.split(path.sep)[0]
+                    : 'general'
 
-                if (!fs.statSync(folderPath).isDirectory()) continue
+                const pluginModule = await import(
+                    `${pathToFileURL(filePath).href}?menu=${Date.now()}`
+                )
 
-                const files = fs
-                    .readdirSync(folderPath)
-                    .filter(file => file.endsWith('.js'))
+                const plugin =
+                    pluginModule.default ||
+                    pluginModule
 
-                for (const file of files) {
-                    const filePath = path.join(folderPath, file)
-
-                    try {
-                        const pluginModule = await import(`file://${filePath}`)
-                        const plugin = pluginModule.default || pluginModule
-
-                        if (!plugin || !plugin.command) continue
-
-                        const mainCmd = Array.isArray(plugin.command)
-                            ? plugin.command[0]
-                            : plugin.command
-
-                        if (!mainCmd) continue
-
-                        const commandName = String(mainCmd).toLowerCase()
-
-                        const isExcluded = excludedCommands.some(
-                            excluded =>
-                                commandName === excluded ||
-                                commandName.includes(excluded)
-                        )
-
-                        if (isExcluded) continue
-
-                        if (!categories[folder]) {
-                            categories[folder] = []
-                        }
-
-                        categories[folder].push(mainCmd)
-
-                    } catch (e) {
-                        console.error(
-                            `Error al cargar el plugin ${file} para el menú:`,
-                            e
-                        )
-                    }
+                if (!plugin || !plugin.command) {
+                    continue
                 }
+
+                const mainCmd = Array.isArray(plugin.command)
+                    ? plugin.command[0]
+                    : plugin.command
+
+                if (!mainCmd) {
+                    continue
+                }
+
+                const commandName = String(mainCmd).toLowerCase()
+
+                const isExcluded = excludedCommands.some(
+                    excluded =>
+                        commandName === excluded ||
+                        commandName.includes(excluded)
+                )
+
+                if (isExcluded) {
+                    continue
+                }
+
+                if (!categories[folder]) {
+                    categories[folder] = []
+                }
+
+                if (!categories[folder].includes(mainCmd)) {
+                    categories[folder].push(mainCmd)
+                }
+
+            } catch (e) {
+                console.error(
+                    `Error al cargar el plugin ${filePath} para el menú:`,
+                    e
+                )
             }
-        } catch (e) {
-            console.error(
-                'Error al leer el directorio de plugins:',
-                e
-            )
         }
 
         let menuText =
-            `hoᥣᥲ, *\`${nombre}\`* 🍃\n\n` +
-            `ᥱstᥱ ᥱs υᥒ bot dᥱ whᥲtsᥲρρ ᥱᥒ dᥱsᥲrroᥣᥣo, sᥱ ᥱstᥲ trᥲbᥲjᥲᥒdo ᥱᥒ sυs ρᥣυgιᥒs. \ntᥱᥒdrᥲ *dᥱsᥴᥲrgᥲs, bυsᥴᥲdor, jυᥱgos, ᥱtᥴ*.\n\n` +
-            `ɴᴏᴍʙʀᴇ: *sᥲtsυkι tᥲᥴhιbᥲᥒᥲ*\n` +
-            `ᴘʀᴇꜰɪᴊᴏ: *#*\n` +
-            `ᴅᴇᴠ: *ᴛᴇᴡɪᴀɴɪx*\n\n`
+            `hoᥣᥲ, *\`${nombre}\`* ${botEmoji}\n\n` +
+            `ᥱstᥱ ᥱs ᥱᥣ mᥱᥒυ dᥱᥣ bot ρrιᥒᥴιρᥲᥣ.\n` +
+            `dᥱsᥴᥲrgᥲs, bυsᥴᥲdor, jυᥱgos.\n\n` +
+            `ᥒotᥲ: sι oᥣvιdᥲstᥱ ᥱᥣ ρrᥱfιjo ᥱjᥱᥴυtᥲ *[ stᥲt }*\n\n` +
+            `ɴᴏᴍʙʀᴇ: *${botName}*\n` +
+            `ᴘʀᴇꜰɪᴊᴏ: ${prefixDisplay}\n` +
+            `ᴇᴍᴏᴊɪ: ${botEmoji}\n\n`
 
         for (const [category, commands] of Object.entries(categories)) {
-            if (commands.length === 0) continue
+            if (commands.length === 0) {
+                continue
+            }
 
             const icon = getCategoryIcon(category)
             const catName = category.toUpperCase()
 
-            menuText += `> ${icon} | *${catName}* \`೯\`\n\n`
+            menuText +=
+                `> ${icon} | *${catName}* \`೯\`\n\n`
 
             for (const cmd of commands) {
-                menuText += `> *\`${usedPrefix} ${cmd}\`*\n`
+                menuText +=
+                    `> *\`${botPrefix}${cmd}\`*\n`
             }
 
-            menuText += `\n*ʚꕁꕁꕁ━━ ❀ ━━ꕁꕁꕁɞ*\n\n`
+            menuText +=
+                `\n*ʚꕁꕁꕁ━━ ❀ ━━ꕁꕁꕁɞ*\n\n`
         }
-
-        menuText += ``
 
         let linkPreview
 
         try {
-            const imageResponse = await fetch(previewImage)
+            const imageResponse = await fetch(mediaUrl)
 
             if (!imageResponse.ok) {
                 throw new Error(`HTTP ${imageResponse.status}`)
@@ -142,10 +205,14 @@ export default {
             )
 
             const thumbnailBuffer = await sharp(originalBuffer)
-                .resize(1280, 720, {
-                    fit: 'cover',
-                    position: 'center'
-                })
+                .resize(
+                    1280,
+                    720,
+                    {
+                        fit: 'cover',
+                        position: 'center'
+                    }
+                )
                 .jpeg({
                     quality: 90
                 })
