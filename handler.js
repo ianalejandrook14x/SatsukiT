@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
-import config from './config.js'
 
 import {
     getBotConfig,
@@ -152,11 +151,17 @@ function normalizeMessage(conn, message) {
     return m
 }
 
-function getPrefix(text) {
-    const prefixes = config.prefixes || ['#']
+function getPrefix(text, botConfig) {
+    const prefixes = Array.isArray(botConfig?.prefixes)
+        ? botConfig.prefixes
+            .filter(prefix => typeof prefix === 'string' && prefix.length > 0)
+            .sort((a, b) => b.length - a.length)
+        : []
 
     for (const prefix of prefixes) {
-        if (text.startsWith(prefix)) return prefix
+        if (text.startsWith(prefix)) {
+            return prefix
+        }
     }
 
     return ''
@@ -175,7 +180,7 @@ function findNoPrefixPlugin(text) {
     const command = rawCommand.toLowerCase()
 
     for (const [, plugin] of Object.entries(global.plugins)) {
-        if (!plugin || plugin.disabled || !plugin.noPrefix || !plugin.command) {
+        if (!plugin || plugin.disabled || plugin.noPrefix !== true || !plugin.command) {
             continue
         }
 
@@ -222,7 +227,7 @@ export default async function handler(conn, message) {
                 m.key?.participantAlt,
                 m.participantAlt,
                 m.key?.remoteJid
-            ])
+            ], conn, botConfig)
         ) {
             return
         }
@@ -269,7 +274,7 @@ export default async function handler(conn, message) {
             used.args = noPrefixPlugin.args
             used.text = noPrefixPlugin.text
             used.command = noPrefixPlugin.command
-            used.usedPrefix = noPrefixPlugin.usedPrefix
+            used.usedPrefix = ''
             used.prefix = ''
 
             if (noPrefixPlugin.plugin.onlyMainBot && m.isSubBot) {
@@ -287,17 +292,11 @@ export default async function handler(conn, message) {
             return
         }
 
-        const prefix = getPrefix(text)
+        const prefix = getPrefix(text, botConfig)
 
-        let body = text
-        let usedPrefix = ''
+        if (!prefix) return
 
-        if (prefix) {
-            usedPrefix = prefix
-            body = text.slice(prefix.length).trim()
-        } else {
-            return
-        }
+        const body = text.slice(prefix.length).trim()
 
         if (!body) return
 
@@ -309,11 +308,18 @@ export default async function handler(conn, message) {
         used.args = args
         used.text = textArgs
         used.command = command
-        used.usedPrefix = usedPrefix
+        used.usedPrefix = prefix
         used.prefix = prefix
 
         for (const [, plugin] of Object.entries(global.plugins)) {
-            if (!plugin || plugin.disabled || !plugin.command) continue
+            if (
+                !plugin ||
+                plugin.disabled ||
+                plugin.noPrefix === true ||
+                !plugin.command
+            ) {
+                continue
+            }
 
             const commands = Array.isArray(plugin.command)
                 ? plugin.command
