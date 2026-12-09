@@ -1,4 +1,3 @@
-
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -48,7 +47,10 @@ export async function loadPlugins() {
 
         try {
             const fileUrl = pathToFileURL(file).href
-            const imported = await import(`${fileUrl}?update=${Date.now()}`)
+            const imported = await import(
+                `${fileUrl}?update=${Date.now()}`
+            )
+
             const plugin = imported.default || imported
             const pluginName = path.relative(pluginsPath, file)
 
@@ -67,18 +69,40 @@ function getMessageText(m) {
 
     if (!message) return ''
 
-    if (message.conversation) return message.conversation
-    if (message.extendedTextMessage) return message.extendedTextMessage.text || ''
-    if (message.imageMessage) return message.imageMessage.caption || ''
-    if (message.videoMessage) return message.videoMessage.caption || ''
-    if (message.buttonsResponseMessage) return message.buttonsResponseMessage.selectedButtonId || ''
-    if (message.listResponseMessage) return message.listResponseMessage.singleSelectReply?.selectedRowId || ''
-    if (message.templateButtonReplyMessage) return message.templateButtonReplyMessage.selectedId || ''
+    if (message.conversation) {
+        return message.conversation
+    }
+
+    if (message.extendedTextMessage) {
+        return message.extendedTextMessage.text || ''
+    }
+
+    if (message.imageMessage) {
+        return message.imageMessage.caption || ''
+    }
+
+    if (message.videoMessage) {
+        return message.videoMessage.caption || ''
+    }
+
+    if (message.buttonsResponseMessage) {
+        return message.buttonsResponseMessage.selectedButtonId || ''
+    }
+
+    if (message.listResponseMessage) {
+        return message.listResponseMessage.singleSelectReply?.selectedRowId || ''
+    }
+
+    if (message.templateButtonReplyMessage) {
+        return message.templateButtonReplyMessage.selectedId || ''
+    }
 
     if (message.interactiveResponseMessage) {
         try {
             const params = JSON.parse(
-                message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson || '{}'
+                message.interactiveResponseMessage
+                    ?.nativeFlowResponseMessage
+                    ?.paramsJson || '{}'
             )
 
             return params.id || params.selectedId || ''
@@ -145,27 +169,58 @@ function normalizeMessage(conn, message) {
     m.react = async emoji => {
         return conn.sendMessage(
             m.chat,
-            { react: { text: emoji, key: m.key } }
+            {
+                react: {
+                    text: emoji,
+                    key: m.key
+                }
+            }
         )
     }
 
     return m
 }
 
-function getPrefix(text, botConfig) {
-    const prefixes = Array.isArray(botConfig?.prefixes)
-        ? botConfig.prefixes
-            .filter(prefix => typeof prefix === 'string' && prefix.length > 0)
-            .sort((a, b) => b.length - a.length)
-        : []
+function parseCommand(text, botConfig) {
+    const cleanText = String(text || '').trim()
 
-    for (const prefix of prefixes) {
-        if (text.startsWith(prefix)) {
-            return prefix
+    if (!cleanText) return null
+
+    const configuredPrefixes = Array.isArray(botConfig?.prefixes)
+        ? botConfig.prefixes
+        : ['#']
+
+    const prefixes = configuredPrefixes
+        .filter(prefix =>
+            typeof prefix === 'string' &&
+            prefix.length > 0
+        )
+        .sort((a, b) => b.length - a.length)
+
+
+    if (prefixes.length === 0) {
+        return {
+            usedPrefix: '',
+            commandText: cleanText
         }
     }
 
-    return ''
+    const prefix = prefixes.find(p =>
+        cleanText.startsWith(p)
+    )
+
+    if (!prefix) return null
+
+    const commandText = cleanText
+        .slice(prefix.length)
+        .trim()
+
+    if (!commandText) return null
+
+    return {
+        usedPrefix: prefix,
+        commandText
+    }
 }
 
 function findNoPrefixPlugin(text) {
@@ -181,7 +236,12 @@ function findNoPrefixPlugin(text) {
     const command = rawCommand.toLowerCase()
 
     for (const [, plugin] of Object.entries(global.plugins)) {
-        if (!plugin || plugin.disabled || plugin.noPrefix !== true || !plugin.command) {
+        if (
+            !plugin ||
+            plugin.disabled ||
+            plugin.noPrefix !== true ||
+            !plugin.command
+        ) {
             continue
         }
 
@@ -222,7 +282,7 @@ function getOwnerCandidates(m, conn) {
         )
     }
 
-    return candidates
+    return candidates.filter(Boolean)
 }
 
 export default async function handler(conn, message) {
@@ -237,8 +297,7 @@ export default async function handler(conn, message) {
 
         m.botConfig = botConfig
 
-        const ownerCandidates =
-            getOwnerCandidates(m, conn)
+        const ownerCandidates = getOwnerCandidates(m, conn)
 
         const isOwner = m.isMainBot
             ? isMainBotOwner(ownerCandidates, conn, botConfig)
@@ -252,6 +311,7 @@ export default async function handler(conn, message) {
             return
         }
 
+
         const used = {
             conn,
             sock: conn,
@@ -259,7 +319,12 @@ export default async function handler(conn, message) {
             message,
             botConfig,
             isMainBot: m.isMainBot,
-            isSubBot: m.isSubBot
+            isSubBot: m.isSubBot,
+            args: [],
+            text: '',
+            command: '',
+            usedPrefix: '',
+            prefix: ''
         }
 
         for (const [, plugin] of Object.entries(global.plugins)) {
@@ -269,7 +334,10 @@ export default async function handler(conn, message) {
                 try {
                     await plugin.before(m, used)
                 } catch (error) {
-                    console.error('Error ejecutando plugin.before:', error)
+                    console.error(
+                        'Error ejecutando plugin.before:',
+                        error
+                    )
                 }
             }
 
@@ -277,14 +345,18 @@ export default async function handler(conn, message) {
                 try {
                     await plugin.all(m, used)
                 } catch (error) {
-                    console.error('Error ejecutando plugin.all:', error)
+                    console.error(
+                        'Error ejecutando plugin.all:',
+                        error
+                    )
                 }
             }
         }
 
+
         if (!m.text) return
 
-        const text = m.text.trim()
+        const text = String(m.text).trim()
 
         if (!text) return
 
@@ -297,40 +369,41 @@ export default async function handler(conn, message) {
             used.usedPrefix = ''
             used.prefix = ''
 
-            if (noPrefixPlugin.plugin.onlyMainBot && m.isSubBot) return
-            if (noPrefixPlugin.plugin.onlySubBot && m.isMainBot) return
+            const plugin = noPrefixPlugin.plugin
 
-            if (typeof noPrefixPlugin.plugin.run === 'function') {
+            if (plugin.onlyMainBot && m.isSubBot) return
+            if (plugin.onlySubBot && m.isMainBot) return
+
+            if (typeof plugin.run === 'function') {
                 console.log(
                     `[HANDLER] Comando detectado: ${noPrefixPlugin.command} | Plugin: noPrefix | Principal: ${m.isMainBot}`
                 )
 
-                await noPrefixPlugin.plugin.run(m, used)
+                await plugin.run(m, used)
             }
 
             return
         }
 
-        const prefix = getPrefix(text, botConfig)
+        const parsed = parseCommand(text, botConfig)
 
-        if (!prefix) return
+        if (!parsed) return
 
-        const body = text.slice(prefix.length).trim()
+        const parts = parsed.commandText.split(/\s+/)
+        const command = parts.shift()?.toLowerCase()
 
-        if (!body) return
+        if (!command) return
 
-        const parts = body.split(/\s+/)
-        const command = parts.shift().toLowerCase()
         const args = parts
         const textArgs = args.join(' ')
 
         used.args = args
         used.text = textArgs
         used.command = command
-        used.usedPrefix = prefix
-        used.prefix = prefix
+        used.usedPrefix = parsed.usedPrefix
+        used.prefix = parsed.usedPrefix
 
-        for (const [, plugin] of Object.entries(global.plugins)) {
+        for (const [pluginName, plugin] of Object.entries(global.plugins)) {
             if (
                 !plugin ||
                 plugin.disabled ||
@@ -350,6 +423,7 @@ export default async function handler(conn, message) {
 
             if (!found) continue
 
+
             if (plugin.onlyMainBot && m.isSubBot) {
                 return m.reply(
                     'Este comando solo puede ejecutarse en el bot principal.'
@@ -364,7 +438,7 @@ export default async function handler(conn, message) {
 
             if (typeof plugin.run === 'function') {
                 console.log(
-                    `[HANDLER] Comando detectado: ${command} | Plugin: ${path.basename(Object.keys(global.plugins).find(key => global.plugins[key] === plugin) || 'plugin')} | Principal: ${m.isMainBot}`
+                    `[HANDLER] Comando: ${command} | Plugin: ${pluginName} | Principal: ${m.isMainBot} | Prefijo: ${parsed.usedPrefix || 'NoPrefix'}`
                 )
 
                 await plugin.run(m, used)
