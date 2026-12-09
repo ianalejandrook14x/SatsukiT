@@ -14,10 +14,6 @@ export const config = {
         '221337280884847'
     ],
 
-    prefixes: [
-        '#'
-    ],
-
     sessionName: './sessions/principal',
 
     pluginsFolder: './plugins',
