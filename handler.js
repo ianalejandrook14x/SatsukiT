@@ -1,3 +1,4 @@
+
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -141,7 +142,7 @@ function normalizeMessage(conn, message) {
         )
     }
 
-    m.react = async (emoji) => {
+    m.react = async emoji => {
         return conn.sendMessage(
             m.chat,
             { react: { text: emoji, key: m.key } }
@@ -206,6 +207,24 @@ function findNoPrefixPlugin(text) {
     return null
 }
 
+function getOwnerCandidates(m, conn) {
+    const candidates = [
+        m.sender,
+        m.key?.participant,
+        m.key?.participantAlt,
+        m.participantAlt
+    ]
+
+    if (m.fromMe || m.key?.fromMe) {
+        candidates.push(
+            conn?.user?.jid,
+            conn?.user?.id
+        )
+    }
+
+    return candidates
+}
+
 export default async function handler(conn, message) {
     try {
         const m = normalizeMessage(conn, message)
@@ -218,16 +237,17 @@ export default async function handler(conn, message) {
 
         m.botConfig = botConfig
 
+        const ownerCandidates =
+            getOwnerCandidates(m, conn)
+
+        const isOwner = m.isMainBot
+            ? isMainBotOwner(ownerCandidates, conn, botConfig)
+            : false
+
         if (
             m.isMainBot &&
             botConfig?.self === 'on' &&
-            !isMainBotOwner([
-                m.sender,
-                m.key?.participant,
-                m.key?.participantAlt,
-                m.participantAlt,
-                m.key?.remoteJid
-            ], conn, botConfig)
+            !isOwner
         ) {
             return
         }
@@ -248,16 +268,16 @@ export default async function handler(conn, message) {
             if (typeof plugin.before === 'function') {
                 try {
                     await plugin.before(m, used)
-                } catch (e) {
-                    console.error('Error ejecutando plugin.before:', e)
+                } catch (error) {
+                    console.error('Error ejecutando plugin.before:', error)
                 }
             }
 
             if (typeof plugin.all === 'function') {
                 try {
                     await plugin.all(m, used)
-                } catch (e) {
-                    console.error('Error ejecutando plugin.all:', e)
+                } catch (error) {
+                    console.error('Error ejecutando plugin.all:', error)
                 }
             }
         }
@@ -277,15 +297,14 @@ export default async function handler(conn, message) {
             used.usedPrefix = ''
             used.prefix = ''
 
-            if (noPrefixPlugin.plugin.onlyMainBot && m.isSubBot) {
-                return
-            }
-
-            if (noPrefixPlugin.plugin.onlySubBot && m.isMainBot) {
-                return
-            }
+            if (noPrefixPlugin.plugin.onlyMainBot && m.isSubBot) return
+            if (noPrefixPlugin.plugin.onlySubBot && m.isMainBot) return
 
             if (typeof noPrefixPlugin.plugin.run === 'function') {
+                console.log(
+                    `[HANDLER] Comando detectado: ${noPrefixPlugin.command} | Plugin: noPrefix | Principal: ${m.isMainBot}`
+                )
+
                 await noPrefixPlugin.plugin.run(m, used)
             }
 
@@ -344,6 +363,10 @@ export default async function handler(conn, message) {
             }
 
             if (typeof plugin.run === 'function') {
+                console.log(
+                    `[HANDLER] Comando detectado: ${command} | Plugin: ${path.basename(Object.keys(global.plugins).find(key => global.plugins[key] === plugin) || 'plugin')} | Principal: ${m.isMainBot}`
+                )
+
                 await plugin.run(m, used)
             }
 
