@@ -48,7 +48,7 @@ export default {
         if (!String(text).trim()) {
             const current = currentPrefixes.length
                 ? currentPrefixes.join(' | ')
-                : 'SIN PREFIJO'
+                : 'ɴᴏ ᴘʀᴇꜰɪx'
 
             return m.reply(
                 `${emoji} ᴘʀᴇꜰɪᴊᴏ ᴀᴄᴛᴜᴀʟ: *${current}*`
@@ -85,7 +85,7 @@ export default {
             }
 
             return m.reply(
-                `${emoji} ᴘʀᴇꜰɪᴊᴏ ᴅᴇꜱᴀᴄᴛɪᴠᴀᴅᴏ.\n\nᴘᴀʀᴀ ʀᴇꜱᴛᴀʙʟᴇᴄᴇʀʟᴏ, ᴇᴅɪᴛᴀ ʙᴏᴛ_ᴄᴏɴꜰɪɢ.ᴊꜱ ʏ ᴄᴏʟᴏᴄᴀ *"prefixes": ["#"]*.`
+                `${emoji} ᴘʀᴇꜰɪᴊᴏ ᴅᴇꜱᴀᴄᴛɪᴠᴀᴅᴏ.\n${emoji} ꜱᴇ ᴀᴄᴛɪᴠᴏ ᴇʟ ᴍᴏᴅᴏ ꜱɪɴ ᴘʀᴇꜰɪᴊᴏ`
             )
         }
 
