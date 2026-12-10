@@ -27,7 +27,7 @@
     "push": "git push",
     "commit": "git add . && git commit",
     "restart": "node index.js",
-    "postinstall": "node scripts/yt-dlp.js"
+    "postinstall": "node scripts/yt-dlp.js && node scripts/gallery-dl.js"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
